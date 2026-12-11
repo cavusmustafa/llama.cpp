@@ -1,4 +1,4 @@
-# Custom GPU Kernels in ggml-openvino: a Minimal Guide
+# Custom GPU Kernels in ggml-openvino
 
 This guide shows how to run a llama.cpp (ggml) op with your own GPU kernel through the OpenVINO backend.
 The kernel and its XML file are explained in the OpenVINO guide [Custom GPU Kernels in OpenVINO](https://github.com/cavusmustafa/openvino/tree/gpu-custom-op-sample/src/plugins/intel_gpu/docs/custom_op_sample). This guide adds the backend side: translating a ggml op into the custom op and passing the kernel to the GPU.
