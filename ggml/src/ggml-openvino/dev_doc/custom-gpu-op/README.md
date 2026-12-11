@@ -66,7 +66,7 @@ The GPU runs in f16 by default, so the kernels get `half` inputs; they compute i
 
 ![How the translator maps the ggml op to the custom op and the kernel](translation.svg)
 
-*Op without a translator* ([unary_xielu.cpp](../../openvino/op/unary_xielu.cpp)): write the function (`process_view_input_new()` returns an input, resolving a view to its real shape; the `op_params` layout is in the op's ggml function, here `ggml_xielu()` in `ggml/src/ggml.c`), declare it in `op_table.h` with `GGML_OP_CONVERTER(translate_unary_xielu)`, and add it to the op table in `op_table.cpp` under the ggml name (`GGML_OP_<NAME>`, or `GGML_UNARY_OP_<NAME>` and `GGML_GLU_OP_<NAME>` for the sub-ops):
+*Op without a translator* ([unary_xielu.cpp](../../openvino/op/unary_xielu.cpp)): write the function. `process_view_input_new()` returns an input, resolving a view to its real shape; the `op_params` layout is in the op's ggml function, here `ggml_xielu()` in `ggml/src/ggml.c`:
 
 ```cpp
 OutputVector translate_unary_xielu(const NodeContext & context) {
@@ -82,7 +82,17 @@ OutputVector translate_unary_xielu(const NodeContext & context) {
 }
 ```
 
-**4. New op only: check for the kernel in `supports_op()`** (`ggml_backend_openvino_device_supports_op_impl()` in `ggml-openvino.cpp`). Put the check under the op's `case` in its `switch` (`case GGML_OP_UNARY` here, `case GGML_OP_<NAME>` for a plain op). Without it, llama.cpp sends the op to OpenVINO even when the kernel is missing, and the compile fails:
+Then register it in the op table, under the ggml name (`GGML_OP_<NAME>`, or `GGML_UNARY_OP_<NAME>` and `GGML_GLU_OP_<NAME>` for the sub-ops). Without this entry the backend never calls the translator, and it also reports the op as unsupported:
+
+```cpp
+// openvino/op_table.h
+GGML_OP_CONVERTER(translate_unary_xielu);
+
+// openvino/op_table.cpp, in get_supported_ops()
+        {"GGML_UNARY_OP_XIELU",     op::translate_unary_xielu                      },
+```
+
+**4. New op only: check for the kernel in `supports_op()`** (`ggml_backend_openvino_device_supports_op_impl()` in `ggml-openvino.cpp`). The op table entry makes `supports_op()` accept the op everywhere. Put a check under the op's `case` in its `switch` (`case GGML_OP_UNARY` here, `case GGML_OP_<NAME>` for a plain op). Without it, llama.cpp sends the op to OpenVINO even when the kernel is missing, and the compile fails:
 
 ```cpp
         // XIELU runs only as a custom GPU kernel (dev_doc/custom-gpu-op), which takes f32 and f16
