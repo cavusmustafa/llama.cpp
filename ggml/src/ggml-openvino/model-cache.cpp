@@ -151,6 +151,8 @@ static const char * cache_settings[] = {
     "GGML_OPENVINO_DISABLE_SHAPE_FROM_MASK",
     "GGML_OPENVINO_KV_SCATTER_ELEMENTS",
     "GGML_OPENVINO_DISABLE_ELTWISE_RANK_ALIGN",
+    // Changes the translated graph (custom SwiGLU op), so a cached model of the other graph must not be used.
+    "GGML_OPENVINO_CUSTOM_SWIGLU",
 };
 
 void ggml_openvino_model_cache_init() {

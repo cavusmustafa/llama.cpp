@@ -1,0 +1,17 @@
+<!-- Tells the GPU plugin how to run operations of type "CustomSwiGLU" -->
+<CustomLayer name="CustomSwiGLU" type="SimpleGPU" version="1">
+    <Kernel entry="custom_swiglu">
+        <!-- Path is relative to this XML file -->
+        <Source filename="custom_swiglu.cl"/>
+        <!-- #define BETA <value of the op's "beta" attribute> -->
+        <Define name="BETA" param="beta" type="float" default="1.0"/>
+    </Kernel>
+    <Buffers>
+        <!-- arg-index: position in the kernel signature; port-index: input/output number of the op -->
+        <Tensor arg-index="0" type="input" port-index="0" format="BFYX"/>
+        <Tensor arg-index="1" type="input" port-index="1" format="BFYX"/>
+        <Tensor arg-index="2" type="output" port-index="0" format="BFYX"/>
+    </Buffers>
+    <!-- Number of work-items: one per output element -->
+    <WorkSizes global="B*F*Y*X"/>
+</CustomLayer>

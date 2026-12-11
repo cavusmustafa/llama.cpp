@@ -8,6 +8,7 @@ This page covers the internals of the OpenVINO backend on CPU, GPU and NPU. It i
 | [COOKBOOK.md](COOKBOOK.md) | Commands and scripts for each task: build, Docker, devices, cache, memory, MoE, speculative decoding, profiling |
 | [OpenVINO-ENV-VARS.md](OpenVINO-ENV-VARS.md) | Developer variables: debug output, optimization switches, experimental options, memory, plugin properties |
 | [QWEN-MTP.md](QWEN-MTP.md) | Qwen MTP and recurrent replay: buffer ownership, replay graph contract, GPU replay fusion, multi-slot draft sampling |
+| [custom-gpu-op/README.md](custom-gpu-op/README.md) | Guide: run a ggml op with your own GPU kernel (OpenVINO custom op), with a working SwiGLU example |
 
 Contents:
 

@@ -1,6 +1,8 @@
 #include "../node_context.h"
 #include "../op_table.h"
 #include "../utils.h"
+#include "custom_swiglu.hpp"
+#include "ggml-openvino/ggml-openvino-extra.h"
 
 #include <cstdint>
 #include <limits>
@@ -61,6 +63,14 @@ static std::pair<ov::Output<ov::Node>, ov::Output<ov::Node>> get_glu_inputs(cons
 
 OutputVector translate_glu_swiglu(const NodeContext & context) {
     auto [src0, src1] = get_glu_inputs(context);
+
+    // GGML_OPENVINO_CUSTOM_SWIGLU: run the op with the custom GPU kernel instead of Swish and Multiply.
+    // GPU custom kernels do not take bf16, so other types keep the built-in ops.
+    const auto type = src0.get_element_type();
+    if (ggml_openvino_custom_swiglu_config() != nullptr && (type == ov::element::f32 || type == ov::element::f16)) {
+        auto res = std::make_shared<CustomSwiGLU>(src0, src1);
+        return rename_outputs_with_suffix({res}, context.get_name());
+    }
 
     auto silu = std::make_shared<ov::op::v4::Swish>(src0);
     auto res = std::make_shared<ov::op::v1::Multiply>(silu, src1);
