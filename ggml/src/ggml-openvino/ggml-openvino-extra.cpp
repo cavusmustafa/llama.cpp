@@ -6,6 +6,7 @@
 #include "ggml.h"
 #include "model-cache.h"
 #include "openvino/op/custom_swiglu.hpp"
+#include "openvino/op/custom_xielu.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -14,6 +15,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <map>
 #include <mutex>
 #include <openvino/core/op_extension.hpp>
@@ -33,8 +35,9 @@ extern char ** environ;
 ov::Core & ov_singleton_core() {
     static ov::Core core = [] {
         ov::Core c;
-        // Lets OpenVINO recreate the custom op when it loads a compiled model from the cache.
+        // Lets OpenVINO recreate the custom ops when it loads a compiled model from the cache.
         c.add_extension(std::make_shared<ov::OpExtension<ov::frontend::ggml::op::CustomSwiGLU>>());
+        c.add_extension(std::make_shared<ov::OpExtension<ov::frontend::ggml::op::CustomXIELU>>());
         return c;
     }();
     return core;
@@ -147,7 +150,7 @@ constexpr env_var env_vars[] = {
     {"GGML_OPENVINO_NPU_CONFIG", env_type::STR},
     {"GGML_OPENVINO_GPU_CONFIG", env_type::STR},
     {"GGML_OPENVINO_CPU_CONFIG", env_type::STR},
-    {"GGML_OPENVINO_CUSTOM_SWIGLU", env_type::STR},
+    {"GGML_OPENVINO_CUSTOM_KERNELS", env_type::STR},
     // NPUW dump options require an OpenVINO developer build (NPU_PLUGIN_DEVELOPER_BUILD).
     // DUMP_SUBS accepts YES, MIN (unique function bodies), last, or indices such as 0,2.
     {"GGML_OPENVINO_NPUW_DUMP_SUBS", env_type::STR},
@@ -470,7 +473,7 @@ static void ggml_openvino_build_compile_config_for_device(ggml_openvino_device_c
 
     // Plugin properties of the selected device, applied last.
     const bool gpu = ggml_openvino_is_gpu_device(cfg.device_name);
-    const char * custom_kernels = ggml_openvino_getenv_str("GGML_OPENVINO_CUSTOM_SWIGLU");
+    const char * custom_kernels = ggml_openvino_getenv_str("GGML_OPENVINO_CUSTOM_KERNELS");
     if (gpu && custom_kernels != nullptr && custom_kernels[0] != '\0') {
         // The GPU plugin reads the custom kernels from this XML file.
         cfg.compile_config["CONFIG_FILE"] = std::string(custom_kernels);
@@ -753,9 +756,23 @@ bool ggml_openvino_is_gpu() {
     return has_prefix(ggml_openvino_get_device_name(), "GPU");
 }
 
-const char * ggml_openvino_custom_swiglu_config() {
-    const char * path = ggml_openvino_getenv_str("GGML_OPENVINO_CUSTOM_SWIGLU");
-    return path != nullptr && path[0] != '\0' && ggml_openvino_is_gpu() ? path : nullptr;
+bool ggml_openvino_has_custom_kernel(const char * type) {
+    static const std::string xml = [] {
+        const char * path = ggml_openvino_getenv_str("GGML_OPENVINO_CUSTOM_KERNELS");
+        std::ifstream file(path != nullptr ? path : "");
+        return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+    }();
+    if (!ggml_openvino_is_gpu()) {
+        return false;
+    }
+    // Look only at the name of each <CustomLayer> element, not at the names of its <Define> elements.
+    const std::string name = "name=\"" + std::string(type) + "\"";
+    for (size_t pos = xml.find("<CustomLayer"); pos != std::string::npos; pos = xml.find("<CustomLayer", pos + 1)) {
+        if (xml.substr(pos, xml.find('>', pos) - pos).find(name) != std::string::npos) {
+            return true;
+        }
+    }
+    return false;
 }
 
 int ggml_openvino_kv_slice_base() {

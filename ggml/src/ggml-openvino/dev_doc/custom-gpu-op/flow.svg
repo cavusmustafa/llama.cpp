@@ -44,8 +44,8 @@
 
     <rect x="270" y="160" width="210" height="180" rx="8" fill="#f3f3f3" stroke="#888"/>
     <text x="375" y="185" text-anchor="middle" font-weight="bold">Translator</text>
-    <text x="375" y="207" text-anchor="middle" font-size="11" font-family="monospace">GGML_OPENVINO_CUSTOM_SWIGLU</text>
-    <text x="375" y="224" text-anchor="middle" font-size="12">set, and type f32 or f16?</text>
+    <text x="375" y="207" text-anchor="middle" font-size="12">CustomSwiGLU kernel in the XML,</text>
+    <text x="375" y="224" text-anchor="middle" font-size="12">and type f32 or f16?</text>
     <rect x="285" y="240" width="85" height="85" rx="5" fill="#e8f0fe" stroke="#4a78c2" stroke-width="2"/>
     <text x="327" y="262" text-anchor="middle" font-size="12" font-weight="bold">yes</text>
     <text x="327" y="283" text-anchor="middle" font-family="monospace" font-size="11">Custom</text>
@@ -61,7 +61,7 @@
     <rect x="520" y="60" width="210" height="80" rx="8" fill="#f3f3f3" stroke="#888"/>
     <text x="625" y="88" text-anchor="middle" font-weight="bold">GPU compile options</text>
     <text x="625" y="110" text-anchor="middle" font-family="monospace" font-size="12">CONFIG_FILE =</text>
-    <text x="625" y="127" text-anchor="middle" font-family="monospace" font-size="12">custom_swiglu.xml</text>
+    <text x="625" y="127" text-anchor="middle" font-family="monospace" font-size="12">custom_kernels.xml</text>
 
     <rect x="520" y="160" width="210" height="180" rx="8" fill="#f3f3f3" stroke="#888"/>
     <text x="625" y="185" text-anchor="middle" font-weight="bold">GPU plugin</text>
@@ -99,6 +99,6 @@
     <line x1="875" y1="220" x2="875" y2="238"/>
   </g>
 
-  <text x="500" y="378" font-size="12.5" text-anchor="middle" fill="#555">One environment variable switches it on: GGML_OPENVINO_CUSTOM_SWIGLU=&lt;path to custom_swiglu.xml&gt; (GPU only).</text>
-  <text x="500" y="400" font-size="12.5" text-anchor="middle" fill="#555">It changes the translation and passes CONFIG_FILE to the GPU plugin. Unset, the backend works as before.</text>
+  <text x="500" y="378" font-size="12.5" text-anchor="middle" fill="#555">One environment variable switches it on: GGML_OPENVINO_CUSTOM_KERNELS=&lt;path to custom_kernels.xml&gt; (GPU only).</text>
+  <text x="500" y="400" font-size="12.5" text-anchor="middle" fill="#555">Ops with a kernel in the file are translated to custom ops, and the file goes to the GPU plugin as CONFIG_FILE.</text>
 </svg>

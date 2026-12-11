@@ -3189,6 +3189,12 @@ static ggml_openvino_op_support ggml_backend_openvino_device_supports_op_impl(gg
         if (!supported) {
             return {false, "unary op " + std::string(ggml_unary_op_name(ggml_get_unary_op(op))) + " has no op translator"};
         }
+        // XIELU runs only as a custom GPU kernel (dev_doc/custom-gpu-op), which takes f32 and f16
+        if (ggml_get_unary_op(op) == GGML_UNARY_OP_XIELU &&
+            (!ggml_openvino_has_custom_kernel("CustomXIELU") ||
+             (op->type != GGML_TYPE_F32 && op->type != GGML_TYPE_F16))) {
+            return {false, "UNARY_XIELU needs a CustomXIELU kernel in GGML_OPENVINO_CUSTOM_KERNELS, and f32 or f16"};
+        }
         // OV GPU matches ggml, CPU fails some tests
         if (op->type == GGML_TYPE_F32 && ggml_get_unary_op(op) == GGML_UNARY_OP_EXP && !ggml_openvino_is_gpu()) {
             return {false, "UNARY_EXP with F32 type is not supported on " + ggml_openvino_get_device_name()};

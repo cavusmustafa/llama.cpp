@@ -69,6 +69,7 @@ std::unordered_map<std::string, CreatorFunction> get_supported_ops() {
         {"GGML_UNARY_OP_GELU_ERF",  op::translate_unary_gelu_erf                   },
         {"GGML_UNARY_OP_GELU_QUICK", op::translate_unary_gelu_quick                },
         {"GGML_UNARY_OP_ELU",       op::translate_unary_elu                        },
+        {"GGML_UNARY_OP_XIELU",     op::translate_unary_xielu                      },
         {"GGML_UNARY_OP_HARDSWISH", op::translate_1to1_match_1_input<v4::HSwish>   },
         {"GGML_UNARY_OP_HARDSIGMOID", op::translate_unary_hardsigmoid              },
         {"GGML_UNARY_OP_STEP",      op::translate_unary_step                       },

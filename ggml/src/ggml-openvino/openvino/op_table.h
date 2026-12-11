@@ -80,6 +80,7 @@ GGML_OP_CONVERTER(translate_unary_gelu);
 GGML_OP_CONVERTER(translate_unary_gelu_erf);
 GGML_OP_CONVERTER(translate_unary_gelu_quick);
 GGML_OP_CONVERTER(translate_unary_elu);
+GGML_OP_CONVERTER(translate_unary_xielu);
 GGML_OP_CONVERTER(translate_unary_hardsigmoid);
 GGML_OP_CONVERTER(translate_unary_step);
 GGML_OP_CONVERTER(translate_unary_round);

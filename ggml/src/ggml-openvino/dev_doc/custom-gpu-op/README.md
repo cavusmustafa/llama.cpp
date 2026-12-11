@@ -3,13 +3,14 @@
 This guide shows how to run a llama.cpp (ggml) op with your own GPU kernel through the OpenVINO backend.
 The kernel and its XML file are explained in the OpenVINO guide [Custom GPU Kernels in OpenVINO](https://github.com/cavusmustafa/openvino/tree/gpu-custom-op-sample/src/plugins/intel_gpu/docs/custom_op_sample). This guide adds the backend side: translating a ggml op into the custom op and passing the kernel to the GPU.
 
-The example runs the ggml op `GLU` of type `SWIGLU` (gated linear unit with SiLU, the activation in the feed-forward layers of Llama, Qwen and most other LLMs) with the custom op `CustomSwiGLU`:
+Two examples cover the two cases:
 
-```
-out = silu(gate) * up,   silu(x) = x * sigmoid(x)
-```
+| Example | Case | What changes |
+|---|---|---|
+| `SWIGLU` (the feed-forward activation of Llama, Qwen and most other LLMs): `silu(gate) * up` | The op already has a translator. | The translator builds the custom op `CustomSwiGLU` instead of `Swish` and `Multiply`. |
+| `XIELU` (the activation of the Apertus models) | The op has no translator, so today llama.cpp runs it on the CPU backend. | A new translator builds the custom op `CustomXIELU`, so the op runs on the GPU. |
 
-It is off by default and switched on with one environment variable. Tested on an Intel Core Ultra 7 356H (Arc iGPU) with Llama-3.2-1B and Qwen3.5-0.8B, on OpenVINO 2026.5 and master (commit `de814b235b`).
+Tested on an Intel Core Ultra 7 356H (Arc iGPU) with Llama-3.2-1B, Qwen3.5-0.8B and a small Apertus test model, on OpenVINO 2026.5 and master (commit `de814b235b`).
 
 ## Terms
 
@@ -17,6 +18,7 @@ It is off by default and switched on with one environment variable. Tested on an
 |---|---|
 | ggml op, ggml graph | The operations llama.cpp builds for each batch of tokens, such as `MUL_MAT` or `GLU`. |
 | Backend | The part of llama.cpp that runs a ggml graph on a device. ggml-openvino converts each ggml graph into an OpenVINO model and runs it. |
+| `supports_op()`, graph split | Each backend tells llama.cpp which ops it can run. An op it cannot run goes to another backend (usually the CPU), which splits the graph into parts. |
 | Translator | A function in ggml-openvino that turns one ggml op into OpenVINO ops. The op table maps each ggml op to its translator. |
 | GPU plugin | The part of OpenVINO that compiles and runs models on Intel GPUs. |
 | Custom op | An OpenVINO op class that you define. The GPU plugin runs it with your OpenCL kernel, named in an XML file. |
@@ -28,11 +30,14 @@ It is off by default and switched on with one environment variable. Tested on an
 
 ![From a ggml op to the custom kernel](flow.svg)
 
-The op table sends `GGML_GLU_OP_SWIGLU` to `translate_glu_swiglu()`. With `GGML_OPENVINO_CUSTOM_SWIGLU` set, the translator builds one `CustomSwiGLU` node instead of `Swish` and `Multiply`, and the backend compiles the model with the GPU option `CONFIG_FILE=<the XML file>`. The GPU plugin then runs your kernel for every `CustomSwiGLU` node.
+Everything is switched on by one environment variable, `GGML_OPENVINO_CUSTOM_KERNELS=<XML file>`: translators build custom ops for the kernels in the file, and the GPU plugin gets the file as the compile option `CONFIG_FILE`.
 
 ## Steps to add your own kernel
 
-**1. Write the kernel and the XML file** ([custom_swiglu.cl](custom_swiglu.cl), [custom_swiglu.xml](custom_swiglu.xml)). They work as in the [OpenVINO guide](https://github.com/cavusmustafa/openvino/tree/gpu-custom-op-sample/src/plugins/intel_gpu/docs/custom_op_sample#steps-to-add-your-own-kernel), with one difference: in ggml-openvino an input is often a view (for example the `gate` half of one `gate|up` tensor), and the GPU plugin may keep it as an offset into the larger tensor. The kernel therefore reads each element through `INPUTn_OFFSET` and `INPUTn_PITCHES` instead of a plain index:
+**1. Write the kernel and add it to the XML file** ([custom_swiglu.cl](custom_swiglu.cl), [custom_xielu.cl](custom_xielu.cl), [custom_kernels.xml](custom_kernels.xml)). They work as in the [OpenVINO guide](https://github.com/cavusmustafa/openvino/tree/gpu-custom-op-sample/src/plugins/intel_gpu/docs/custom_op_sample#steps-to-add-your-own-kernel), with two differences:
+
+- The GPU plugin takes one XML file, so every kernel gets its own `<CustomLayer>` in `custom_kernels.xml`.
+- In ggml-openvino an input is often a view (for example the `gate` half of one `gate|up` tensor), and the GPU plugin may keep it as an offset into the larger tensor. The kernels therefore read each element through `INPUTn_OFFSET` and `INPUTn_PITCHES` instead of a plain index:
 
 ```c
 #define INDEX(T, b, f, y, x) \
@@ -41,74 +46,106 @@ The op table sends `GGML_GLU_OP_SWIGLU` to `translate_glu_swiglu()`. With `GGML_
 const float g = convert_float(gate[INDEX(INPUT0, b, f, y, x)]);
 ```
 
-The GPU runs in f16 by default, so the kernel gets `half` inputs; it computes in `float`.
+The GPU runs in f16 by default, so the kernels get `half` inputs; they compute in `float`.
 
-**2. Add the op class** ([openvino/op/custom_swiglu.hpp](../../openvino/op/custom_swiglu.hpp)). The same class as in the OpenVINO guide: it gives the output shape and type, and its `beta` attribute becomes `#define BETA` in the kernel.
+**2. Add the op class** ([custom_swiglu.hpp](../../openvino/op/custom_swiglu.hpp), [custom_xielu.hpp](../../openvino/op/custom_xielu.hpp)). As in the OpenVINO guide: it gives the output shape and type, and each attribute in `visit_attributes()` becomes a `#define` in the kernel. The name in `visit_attributes()` must match `param=` of the `<Define>` in the XML file (for example `alpha_n` -> `ALPHA_N`).
 
-**3. Change the translator** ([openvino/op/glu_swiglu.cpp](../../openvino/op/glu_swiglu.cpp)). Include `custom_swiglu.hpp` and `ggml-openvino/ggml-openvino-extra.h`. The existing code already prepares `gate` and `up` (views, one-input split, swapped order). Only the last step changes:
+**3. Write or change the translator.**
+
+*Op with a translator* ([glu_swiglu.cpp](../../openvino/op/glu_swiglu.cpp)): the existing code already prepares `gate` and `up` (views, one-input split, swapped order). Only the last step changes:
 
 ```cpp
-OutputVector translate_glu_swiglu(const NodeContext & context) {
-    auto [src0, src1] = get_glu_inputs(context);
-
-    // GGML_OPENVINO_CUSTOM_SWIGLU: run the op with the custom GPU kernel instead of Swish and Multiply.
+    // With a CustomSwiGLU kernel in GGML_OPENVINO_CUSTOM_KERNELS, run the op with it instead of Swish and Multiply.
     // GPU custom kernels do not take bf16, so other types keep the built-in ops.
     const auto type = src0.get_element_type();
-    if (ggml_openvino_custom_swiglu_config() != nullptr && (type == ov::element::f32 || type == ov::element::f16)) {
+    if (ggml_openvino_has_custom_kernel("CustomSwiGLU") && (type == ov::element::f32 || type == ov::element::f16)) {
         auto res = std::make_shared<CustomSwiGLU>(src0, src1);
         return rename_outputs_with_suffix({res}, context.get_name());
     }
-
-    auto silu = std::make_shared<ov::op::v4::Swish>(src0);  // built-in path, unchanged
-    ...
 ```
 
 ![How the translator maps the ggml op to the custom op and the kernel](translation.svg)
 
-**4. Add the switch.** A new backend option needs these small changes:
+*Op without a translator* ([unary_xielu.cpp](../../openvino/op/unary_xielu.cpp)): write the function (`process_view_input_new()` returns an input, resolving a view to its real shape; the `op_params` layout is in the op's ggml function, here `ggml_xielu()` in `ggml/src/ggml.c`), declare it in `op_table.h` with `GGML_OP_CONVERTER(translate_unary_xielu)`, and add it to the op table in `op_table.cpp` under the ggml name (`GGML_OP_<NAME>`, or `GGML_UNARY_OP_<NAME>` and `GGML_GLU_OP_<NAME>` for the sub-ops):
+
+```cpp
+OutputVector translate_unary_xielu(const NodeContext & context) {
+    num_inputs_check(context, 1, 1);
+
+    auto x = process_view_input_new(context, 0);
+
+    // op_params of ggml_xielu(): [0] unary op, [1] alpha_n, [2] alpha_p, [3] beta, [4] eps
+    const float * params = reinterpret_cast<const float *>(context.get_output_op_params());
+    auto res = std::make_shared<CustomXIELU>(x, params[1], params[2], params[3], params[4]);
+
+    return rename_outputs_with_suffix({res}, context.get_name());
+}
+```
+
+**4. New op only: check for the kernel in `supports_op()`** (`ggml_backend_openvino_device_supports_op_impl()` in `ggml-openvino.cpp`). Put the check under the op's `case` in its `switch` (`case GGML_OP_UNARY` here, `case GGML_OP_<NAME>` for a plain op). Without it, llama.cpp sends the op to OpenVINO even when the kernel is missing, and the compile fails:
+
+```cpp
+        // XIELU runs only as a custom GPU kernel (dev_doc/custom-gpu-op), which takes f32 and f16
+        if (ggml_get_unary_op(op) == GGML_UNARY_OP_XIELU &&
+            (!ggml_openvino_has_custom_kernel("CustomXIELU") ||
+             (op->type != GGML_TYPE_F32 && op->type != GGML_TYPE_F16))) {
+            return {false, "UNARY_XIELU needs a CustomXIELU kernel in GGML_OPENVINO_CUSTOM_KERNELS, and f32 or f16"};
+        }
+```
+
+![supports_op decides where the op runs](new_op.svg)
+
+**5. Add the switch.** Done once and shared by all custom kernels, except `add_extension`, which needs one line per op class:
 
 | Where | Change | Why |
 |---|---|---|
-| `ggml-openvino-extra.cpp`, `env_vars[]` | Register `GGML_OPENVINO_CUSTOM_SWIGLU` as a string | The backend reads only registered variables. |
-| `ggml-openvino-extra.h/.cpp` | `ggml_openvino_custom_swiglu_config()`: the path, or `nullptr` if unset or the device is not a GPU | One check for the translator. Only the GPU plugin has custom kernels. |
-| `ggml-openvino-extra.cpp`, GPU compile options | `CONFIG_FILE=<path>` | Tells the GPU plugin where the kernel is. |
-| `ggml-openvino-extra.cpp`, `ov_singleton_core()` | `core.add_extension(OpExtension<CustomSwiGLU>)` | OpenVINO must know the op class to load a cached compiled model that contains it. |
+| `ggml-openvino-extra.cpp`, `env_vars[]` | Register `GGML_OPENVINO_CUSTOM_KERNELS` as a string | The backend reads only registered variables. |
+| `ggml-openvino-extra.h/.cpp` | `ggml_openvino_has_custom_kernel(type)`: true on a GPU if the XML file has `<CustomLayer name="<type>">` | One check for translators and `supports_op()`. Only the GPU plugin has custom kernels. |
+| `ggml-openvino-extra.cpp`, GPU compile options | `CONFIG_FILE=<path>` | Tells the GPU plugin where the kernels are. |
+| `ggml-openvino-extra.cpp`, `ov_singleton_core()` | `core.add_extension(OpExtension<...>)` for each op class | Registers the op classes with OpenVINO, which needs them to load a cached compiled model that contains them. |
 | `model-cache.cpp`, `cache_settings[]` | Add the variable | The compiled model cache must not reuse a model built with the other translation. |
-
-**Another ggml op.** Repeat the steps with that op's translator (see `openvino/op_table.cpp`). `CONFIG_FILE` takes one XML file, so put each kernel's `<CustomLayer>` into the same file, register each op class with `add_extension`, and use one switch for all of them.
 
 ## Reproduce
 
-Build llama.cpp with the OpenVINO backend as described in [docs/backend/OPENVINO.md](../../../../../docs/backend/OPENVINO.md). From the repository root, set the variable to the XML file of this folder and run a model (`-no-cnv`: plain completion, no chat mode; `--temp 0`: greedy, so the output can be compared):
+Build llama.cpp with the OpenVINO backend as described in [docs/backend/OPENVINO.md](../../../../../docs/backend/OPENVINO.md), also with the target `test-llama-archs`. Run from the repository root with:
 
 ```sh
 export GGML_OPENVINO_DEVICE=GPU
-export GGML_OPENVINO_CUSTOM_SWIGLU=$PWD/ggml/src/ggml-openvino/dev_doc/custom-gpu-op/custom_swiglu.xml
+export GGML_OPENVINO_CUSTOM_KERNELS=$PWD/ggml/src/ggml-openvino/dev_doc/custom-gpu-op/custom_kernels.xml
+```
 
+**SWIGLU.** Run a model (`--temp 0`: greedy, so the output can be compared; `-no-cnv`: plain completion, no chat mode), test the op against the CPU backend (`OPENVINO1` is the GPU device of the OpenVINO backend), and check that the GPU runs your kernel. With profiling on, the backend writes one CSV file per inference (`openvino_profile_N.csv`; every file lists the same nodes), where the custom op has the type `CustomSwiGLU`:
+
+```sh
 ./build/bin/llama-completion -m Llama-3.2-1B-Instruct-Q4_K_M.gguf -p "The three most important inventions are" -n 64 --temp 0 -no-cnv
-```
-
-Check the op against the CPU backend (`OPENVINO1` is the GPU device of the OpenVINO backend):
-
-```sh
 ./build/bin/test-backend-ops test -b OPENVINO1 -o SWIGLU    # expected: 24/24 tests passed
-```
 
-Check that the GPU runs your kernel. With profiling on, the backend writes one CSV file per inference (`openvino_profile_N.csv`); the custom op is listed with the type `CustomSwiGLU` and the kernel `custom_swiglu`:
-
-```sh
 GGML_OPENVINO_PROFILING=2 ./build/bin/llama-completion -m Llama-3.2-1B-Instruct-Q4_K_M.gguf -p "Hello" -n 4 -no-cnv
 grep -c '"CustomSwiGLU"' openvino_profile_3.csv             # expected for Llama-3.2-1B: 16 (one per layer)
 ```
 
-**Debugging.** If the kernel does not compile, the error has no compiler message. Compile the `.cl` file with `ocloc` as shown in the [OpenVINO guide](https://github.com/cavusmustafa/openvino/tree/gpu-custom-op-sample/src/plugins/intel_gpu/docs/custom_op_sample#reproduce).
+**XIELU.** Test the op, then build a small Apertus model with random weights and check it as a whole:
+
+```sh
+./build/bin/test-backend-ops test -b OPENVINO1 -o XIELU     # expected: 6/6 tests passed (bf16: not supported)
+
+mkdir -p /tmp/apertus
+./build/bin/test-llama-archs -a "^apertus$" -o /tmp/apertus  # writes /tmp/apertus/apertus-dense.gguf
+./build/bin/test-llama-archs -a "^apertus$" -b OPENVINO1     # expected: all 1 test(s) passed
+
+# graph splits: with the kernel, every graph is one OpenVINO part (SPLIT #0)
+GGML_SCHED_DEBUG=2 ./build/bin/llama-completion -m /tmp/apertus/apertus-dense.gguf -p "The quick brown fox" -n 8 --temp 0 -no-cnv -c 256 -v 2>&1 | grep "## SPLIT"
+```
+
+**Debugging.** If a kernel does not compile, the error has no compiler message. Compile the `.cl` file with `ocloc` as shown in the [OpenVINO guide](https://github.com/cavusmustafa/openvino/tree/gpu-custom-op-sample/src/plugins/intel_gpu/docs/custom_op_sample#reproduce).
 
 ## Results
 
 | Check | Result |
 |---|---|
-| Greedy output, Llama-3.2-1B and Qwen3.5-0.8B (700-token prompt) | Same text as with the built-in ops |
-| Llama-3.2-1B speed, 512-token prefill / decode (means of 3-4 runs; prefill varies about 10% from run to run) | 6007 / 79.9 tokens/s, built-in ops 6209 / 80.1 tokens/s |
+| SWIGLU: greedy output, Llama-3.2-1B and Qwen3.5-0.8B (700-token prompt) | Same text as with the built-in ops |
+| SWIGLU: Llama-3.2-1B speed, 512-token prefill / decode (means of 3-4 runs; prefill varies about 10% from run to run) | 6007 / 79.9 tokens/s, built-in ops 6209 / 80.1 tokens/s |
+| XIELU: Apertus test model | `test-llama-archs` passes (difference to the CPU: 7.7e-07); greedy output is the same as with XIELU on the CPU backend. Without the kernel, the graph is split and runs only with `GGML_OPENVINO_ENABLE_FALLBACK=1` (the backend's switch for split graphs) |
 
 ## Limitations
 
@@ -116,19 +153,21 @@ The limitations of GPU custom ops in the [OpenVINO guide](https://github.com/cav
 
 | Limitation | Details |
 |---|---|
-| GPU only | The CPU and NPU plugins have no kernel for the op, so the translator builds it only on the GPU. |
 | New token count means new compile | Shapes are compiled into the kernel. Decode (1 token) compiles once. Prefill compiles once for each new batch size: 130-160 ms the first time, measured in the OpenVINO guide. |
-| No bf16 | GPU custom kernels support f32, f16, i32, i64, i8 and u8. Other types keep the built-in ops. |
-| Compiled model cache with OpenVINO 2026.5 | Loading a cached model that contains the custom op crashes (segmentation fault). Fixed on OpenVINO master by [openvinotoolkit/openvino#39217](https://github.com/openvinotoolkit/openvino/pull/39217), where the second run loads the cached model with the same output. With 2026.5, do not combine the variable with `GGML_OPENVINO_COMPILED_MODEL_CACHE_DIR`. |
-| One kernel, no fusion | The op runs as one kernel and is never merged with its neighbours. |
+| Each attribute value is a new kernel | Attributes are `#define`s, so each different set of values is compiled separately. Apertus has different XIELU values in every layer, so it compiles one XIELU kernel per layer. To share one kernel, pass such values as an input tensor instead. |
+| Attribute precision | The GPU plugin writes float attributes with 6 decimal places (`std::to_string`): `1e-7` becomes `0.000000`. Pass values that need more digits as an input tensor. |
+| No bf16 | GPU custom kernels support f32, f16, i32, i64, i8 and u8 only. |
+| Compiled model cache with OpenVINO 2026.5 | Loading a cached model that contains a custom op crashes (segmentation fault). Fixed on OpenVINO master by [openvinotoolkit/openvino#39217](https://github.com/openvinotoolkit/openvino/pull/39217), where the second run loads the cached model with the same output. With 2026.5, do not combine the variable with `GGML_OPENVINO_COMPILED_MODEL_CACHE_DIR`. After changing a kernel or the XML file, clear the cache directory. |
+| One kernel, no fusion | Each op runs as one kernel and is never merged with its neighbours. |
 
 ## Where the code is
 
 | Part | File (under `ggml/src/ggml-openvino/`) |
 |---|---|
-| Op table (ggml op to translator) | `openvino/op_table.cpp` |
-| SwiGLU translator | `openvino/op/glu_swiglu.cpp` |
-| Custom op class | `openvino/op/custom_swiglu.hpp` |
+| Op table (ggml op to translator) | `openvino/op_table.h`, `openvino/op_table.cpp` |
+| Translators | `openvino/op/glu_swiglu.cpp`, `openvino/op/unary_xielu.cpp` |
+| Custom op classes | `openvino/op/custom_swiglu.hpp`, `openvino/op/custom_xielu.hpp` |
+| Op support check | `ggml-openvino.cpp`, `ggml_backend_openvino_device_supports_op_impl()` |
 | Switch, compile options, `ov::Core` | `ggml-openvino-extra.h/.cpp` |
 | Compiled model cache key | `model-cache.cpp` |
-| Kernel and XML | `dev_doc/custom-gpu-op/` |
+| Kernels and XML | `dev_doc/custom-gpu-op/` |

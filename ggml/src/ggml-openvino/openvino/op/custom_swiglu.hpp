@@ -9,7 +9,7 @@ namespace ggml {
 namespace op {
 
 // out = silu(gate) * up. OpenVINO has no kernel for this op: the GPU plugin runs the OpenCL kernel that the
-// GGML_OPENVINO_CUSTOM_SWIGLU XML file names for the type "CustomSwiGLU" (see dev_doc/custom-gpu-op).
+// GGML_OPENVINO_CUSTOM_KERNELS XML file names for the type "CustomSwiGLU" (see dev_doc/custom-gpu-op).
 class CustomSwiGLU : public ov::op::Op {
 public:
     OPENVINO_OP("CustomSwiGLU")

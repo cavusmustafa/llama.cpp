@@ -231,9 +231,9 @@ void ggml_openvino_kv_storage_clear(const void * base, size_t size, uint8_t valu
 // Check if running on a GPU (GPU, GPU.0, GPU.1, ...)
 bool ggml_openvino_is_gpu();
 
-// GGML_OPENVINO_CUSTOM_SWIGLU: path of the GPU custom kernel XML that runs GGML_GLU_OP_SWIGLU
-// (dev_doc/custom-gpu-op). nullptr when unset or the device is not a GPU.
-const char * ggml_openvino_custom_swiglu_config();
+// GGML_OPENVINO_CUSTOM_KERNELS: XML file of GPU custom kernels (dev_doc/custom-gpu-op). True if the device is a GPU
+// and the file has a kernel for the OpenVINO op type `type`, e.g. "CustomSwiGLU".
+bool ggml_openvino_has_custom_kernel(const char * type);
 
 // Read n_seq_active and attention_size(_swa) from the KQ mask shape (off with GGML_OPENVINO_DISABLE_SHAPE_FROM_MASK=1)
 bool ggml_openvino_shape_from_mask_enabled();

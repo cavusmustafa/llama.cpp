@@ -1,6 +1,6 @@
 // out = silu(gate) * up, where silu(x) = x * sigmoid(BETA * x)
 //
-// The GPU plugin defines INPUTn_* / OUTPUT0_* (type, dims, pitches, offset) and BETA (from custom_swiglu.xml).
+// The GPU plugin defines INPUTn_* / OUTPUT0_* (type, dims, pitches, offset) and BETA (from custom_kernels.xml).
 // gate and up can be views of one larger tensor, so they are read through their offset and pitches.
 
 #define INDEX(T, b, f, y, x) \
